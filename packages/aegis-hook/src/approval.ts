@@ -947,6 +947,8 @@ function permitRecordMatches(
  * `prepareEffect` MUST atomically remove the permit and insert an `authorized` effect record.
  * Reusing an operation id for the same permit is idempotent; binding it to another permit fails.
  * `claimPreparedEffect` MUST authorize at most one initial caller while retaining the record.
+ * `beginEffect` returns literal true only for the caller that atomically starts the effect.
+ * Nonboolean start acknowledgements are indeterminate; readback cannot prove CAS ownership.
  * `beginEffect` is written immediately before invoking the external effect, `commitEffect`
  * immediately after successful completion, and `readEffect` MUST be a durable cross-host read.
  * `burnEffect` returns literal true only after permanently invalidating the authorization.
@@ -2441,6 +2443,11 @@ export async function beginExecutionEffect(
   try {
     started = await store.beginEffect(operationId);
   } catch {
+    return { status: 'indeterminate', retryable: false, reason: 'status_unavailable' };
+  }
+  // Journal state can belong to a concurrent winner. A malformed acknowledgement
+  // cannot prove this caller acquired the CAS, even if readback says started.
+  if (typeof started !== 'boolean') {
     return { status: 'indeterminate', retryable: false, reason: 'status_unavailable' };
   }
   if (started) {

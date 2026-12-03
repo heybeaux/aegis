@@ -170,3 +170,5 @@ This protects lifecycle attestation, not execution authorization. Hosts still ow
 atomic transitions, authentic terminal evidence, detached reads, and checkpoint
 verification. Changes hidden entirely within a callback or made after return are
 outside this boundary. SwarmLab exp88 covers both committed and failed outcomes.
+
+Malformed fulfilled prepare responses require [ownership reconciliation](../../docs/prepare-response-reconciliation.md) before claim or burn.

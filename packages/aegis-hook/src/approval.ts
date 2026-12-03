@@ -1177,7 +1177,7 @@ export async function finalizeExecutionPermitWithEffectJournal(
   if (entry === undefined) return blocked('invalid_snapshot');
   if (!validExecutionOperationId(operationId)) return blocked('invalid_snapshot');
 
-  let prepared: boolean | undefined;
+  let prepared: unknown;
   try {
     prepared = await store.prepareEffect(entry.permit.id, operationId);
   } catch {
@@ -1190,8 +1190,8 @@ export async function finalizeExecutionPermitWithEffectJournal(
   // when the caller restores its input before claim returns. Still claim the
   // prepared operation so a later caller cannot recover the invalid grant.
   let unchangedAfterPrepare = finalizationInputsUnchanged(entry, permit, current);
-  if (prepared === undefined) {
-    // A lost response may hide a rejected prepare, not just a successful one.
+  if (prepared !== true) {
+    // A lost or nonboolean response may hide a rejected prepare, not just a successful one.
     // Establish ownership before claiming or burning: the operation key may
     // belong to a different approval or a different issuance of this approval.
     // Hosts must retain the immutable operation-to-permit binding across this
@@ -1260,7 +1260,7 @@ export async function finalizeExecutionPermitWithEffectJournal(
   if (!unchangedAfterPrepare || !finalizationInputsUnchanged(entry, permit, current)) {
     return invalidate();
   }
-  if (record === undefined) return reconcileAbsentClaim(blocked('not_taken', prepared === undefined));
+  if (record === undefined) return reconcileAbsentClaim(blocked('not_taken', prepared !== true));
   if (!permitRecordMatches(record, entry.permit) || !executionSnapshotValid(record, entry.current)) {
     return invalidate();
   }

@@ -54,3 +54,41 @@ describe('ambiguous preparation preserves operation ownership',()=>{
   else {expect(result).toEqual(read==='missing'?{status:'blocked',retryable:true,reason:'not_taken'}:uncertain);expect(f.operations).toEqual([]);expect(f.effects.get('op_own')?.claimed).toBe(false);}
  });
 });
+
+// Runtime adapters may violate Promise<boolean> through JSON/JavaScript boundaries.
+const malformedAcks: unknown[] = [undefined, null, 'false', 0, 1, {ok:false}, []];
+describe('nonboolean prepare response ownership reconciliation', () => {
+ for (const ack of malformedAcks) {
+  for (const occupancy of ['unclaimed', 'claimed', 'started']) {
+   it(`preserves foreign ${occupancy} operation for ${JSON.stringify(ack)}`, async () => {
+    const f=await fixture(),a=await f.issue('owner'),b=await f.issue('challenger');
+    if(occupancy==='unclaimed')await f.store.prepareEffect(a.permit.id,'op_shared');
+    else await finalize(a.permit,a.current,'op_shared',f.store);
+    if(occupancy==='started')await begin(a.permit,a.current,'op_shared',f.store);
+    const before=structuredClone(f.effects.get('op_shared')),offset=f.operations.length;
+    const adapter={...f.store,async prepareEffect(id:string,op:string){
+     expect(await f.store.prepareEffect(id,op)).toBe(false);return ack as boolean;
+    }};
+    expect(await finalize(b.permit,b.current,'op_shared',adapter)).toEqual({status:'blocked',retryable:true,reason:'not_taken'});
+    expect(f.effects.get('op_shared')).toEqual(before);
+    expect(f.operations.slice(offset)).toEqual([]);
+    expect(f.records.has(b.permit.id)).toBe(true);
+    expect(await finalize(a.permit,a.current,'op_shared',f.store)).toEqual(occupancy==='unclaimed'?execute:{status:'blocked',retryable:false,reason:'not_taken'});
+    expect(await begin(a.permit,a.current,'op_shared',f.store)).toEqual(occupancy==='started'?{status:'blocked',retryable:false,reason:'effect_started'}:execute);
+    expect(await finalize(b.permit,b.current,'op_new',f.store)).toEqual(execute);
+   });
+  }
+  for(const readAvailable of [true,false])it(`reconciles own response ${JSON.stringify(ack)} read=${readAvailable}`,async()=>{
+   const f=await fixture(),a=await f.issue('owner');
+   const adapter={...f.store,async prepareEffect(id:string,op:string){expect(await f.store.prepareEffect(id,op)).toBe(true);return ack as boolean;},async readEffect(op:string){if(!readAvailable)throw Error('unavailable');return f.store.readEffect(op);}};
+   expect(await finalize(a.permit,a.current,'op_own',adapter)).toEqual(readAvailable?execute:uncertain);
+   expect(f.effects.get('op_own')?.claimed).toBe(readAvailable);
+   if(!readAvailable){expect(f.operations).toEqual([]);expect(await finalize(a.permit,a.current,'op_own',f.store)).toEqual(execute);}
+   expect(await begin(a.permit,a.current,'op_own',f.store)).toEqual(execute);
+  });
+ }
+ it('preserves literal true fast path without optional ownership read',async()=>{
+  const f=await fixture(),a=await f.issue('owner');
+  expect(await finalize(a.permit,a.current,'op_true',{...f.store,async readEffect(){throw Error('unavailable');}})).toEqual(execute);
+ });
+});

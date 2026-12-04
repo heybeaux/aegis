@@ -714,8 +714,8 @@ export function finalizeExecutionPermit(
 }
 
 /**
- * Optional host authority freshness lease for shared destructive finalization.
- * Supply on every attempt. This does not persist a permit TTL or cover journal APIs.
+ * Optional host authority freshness lease for shared permit finalization.
+ * Supply on every attempt. This does not persist a permit TTL or cover later start/resume APIs.
  */
 export interface ApprovalExecutionFinalizationOptions {
   /** Inclusive nonnegative safe-integer epoch-millisecond deadline. */
@@ -1168,6 +1168,7 @@ export async function finalizeExecutionPermitWithEffectJournal(
   current: ApprovalExecutionSnapshot,
   operationId: string,
   store: JournaledApprovalExecutionPermitStore,
+  options?: ApprovalExecutionFinalizationOptions,
 ): Promise<ApprovalExecutionFinalizationResult> {
   const blocked = (
     reason: NonNullable<ApprovalExecutionFinalizationResult['reason']>,
@@ -1176,6 +1177,8 @@ export async function finalizeExecutionPermitWithEffectJournal(
   const entry = captureFinalizationInputs(permit, current);
   if (entry === undefined) return blocked('invalid_snapshot');
   if (!validExecutionOperationId(operationId)) return blocked('invalid_snapshot');
+
+  const leaseCurrent = captureFinalizationLease(options);
 
   let prepared: unknown;
   try {
@@ -1186,10 +1189,10 @@ export async function finalizeExecutionPermitWithEffectJournal(
   }
   if (prepared === false) return blocked('not_taken', true);
 
-  // Retained authorization must be durably burned after observed drift, even
+  // Retained authorization must be durably burned after observed drift or lease failure, even
   // when the caller restores its input before claim returns. Still claim the
   // prepared operation so a later caller cannot recover the invalid grant.
-  let unchangedAfterPrepare = finalizationInputsUnchanged(entry, permit, current);
+  let unchangedAfterPrepare = leaseCurrent() && finalizationInputsUnchanged(entry, permit, current);
   if (prepared !== true) {
     // A lost or nonboolean response may hide a rejected prepare, not just a successful one.
     // Establish ownership before claiming or burning: the operation key may
@@ -1210,7 +1213,8 @@ export async function finalizeExecutionPermitWithEffectJournal(
     if (effect.permit.id !== entry.permit.id || effect.permit.approvalId !== entry.permit.approvalId) {
       return blocked('not_taken', true);
     }
-    unchangedAfterPrepare &&= finalizationInputsUnchanged(entry, permit, current);
+    unchangedAfterPrepare = leaseCurrent() && unchangedAfterPrepare &&
+      finalizationInputsUnchanged(entry, permit, current);
   }
   const invalidate = async (): Promise<ApprovalExecutionFinalizationResult> => {
     try {
@@ -1238,7 +1242,7 @@ export async function finalizeExecutionPermitWithEffectJournal(
     if (!effectRecordMatches(effect, entry.permit, operationId)) {
       return { status: 'indeterminate', retryable: false, reason: 'status_unavailable' };
     }
-    if (!finalizationInputsUnchanged(entry, permit, current) ||
+    if (!leaseCurrent() || !finalizationInputsUnchanged(entry, permit, current) ||
         !executionSnapshotValid(effect.permit, entry.current)) return invalidate();
     return fallback;
   };
@@ -1249,7 +1253,7 @@ export async function finalizeExecutionPermitWithEffectJournal(
     // A failed claim may already have committed. Do not let transport failure
     // discard drift observed after prepare or while awaiting the claim: a clean
     // resumer could otherwise start the retained, disqualified authorization.
-    if (!unchangedAfterPrepare || !finalizationInputsUnchanged(entry, permit, current)) {
+    if (!leaseCurrent() || !unchangedAfterPrepare || !finalizationInputsUnchanged(entry, permit, current)) {
       return invalidate();
     }
     return reconcileAbsentClaim({ status: 'indeterminate', retryable: false, reason: 'status_unavailable' });
@@ -1257,7 +1261,7 @@ export async function finalizeExecutionPermitWithEffectJournal(
   // A competing claimant can retain this authorization even when our claim
   // returns nothing. Observed drift must still invalidate it; a competing start
   // makes burn unconfirmed and must remain indeterminate, never rolled back.
-  if (!unchangedAfterPrepare || !finalizationInputsUnchanged(entry, permit, current)) {
+  if (!leaseCurrent() || !unchangedAfterPrepare || !finalizationInputsUnchanged(entry, permit, current)) {
     return invalidate();
   }
   if (record === undefined) return reconcileAbsentClaim(blocked('not_taken', prepared !== true));

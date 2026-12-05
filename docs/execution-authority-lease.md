@@ -24,7 +24,7 @@ No-option calls preserve their previous behavior without sampling a clock.
 This is an opt-in lease on one finalization invocation, **not a persisted permit TTL**.
 The host must supply its authenticated deadline on every attempt, including retries,
 and execute immediately after allow. This API does not derive the deadline from the
-original approval envelope. Local finalization and later begin/resume APIs
+original approval envelope. Local finalization and resume wrappers other than `beginExecutionEffect`
 do not accept this option and are outside this contract. Hosts must not treat an
 ignored extra argument on those APIs or older package versions as enforcement.
 Host clock trust, durable atomic adapter behavior, cross-host clock skew, mandatory
@@ -46,3 +46,22 @@ Unavailable ownership readback remains indeterminate, leaving the host responsib
 for using current authority on recovery. This is not a durable TTL: a later begin
 needs the host's independent authority refresh, and no-option callers retain their
 existing behavior. Red/green package receipts live in SwarmLab exp99.
+
+
+SwarmLab exp100 adds the same optional fifth argument to `beginExecutionEffect`.
+Supply a fresh authenticated deadline separately when beginning a finalized grant:
+
+```ts
+const started = await beginExecutionEffect(permit, snapshot, operationId, store, options);
+// Invoke the effect only when started.status === 'execute'.
+```
+
+The captured clock is checked after the initial read, revision/checkpoint validation,
+start CAS, and post-CAS read/validation. Expiry, rollback, invalid clock output or clock
+exceptions are sticky within the invocation. Before CAS, an owned authorized grant
+is burned with strict acknowledgement checking. After CAS, the started fence remains
+and the call returns `blocked/invalid_snapshot`; it cannot safely roll back or retry.
+Lost CAS acknowledgements remain indeterminate. Foreign ownership, existing terminal
+states and unavailable evidence retain their existing classifications. No-option
+calls preserve behavior and never sample a clock. Hosts must still enforce adoption,
+clock trust, atomic storage and freshness after return; this is not persistent TTL.

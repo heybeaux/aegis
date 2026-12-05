@@ -714,8 +714,8 @@ export function finalizeExecutionPermit(
 }
 
 /**
- * Optional host authority freshness lease for shared permit finalization.
- * Supply on every attempt. This does not persist a permit TTL or cover later start/resume APIs.
+ * Optional host authority freshness lease for shared finalization and beginExecutionEffect.
+ * Supply separately on every attempt. This does not persist a permit TTL or cover other resume APIs.
  */
 export interface ApprovalExecutionFinalizationOptions {
   /** Inclusive nonnegative safe-integer epoch-millisecond deadline. */
@@ -2382,21 +2382,26 @@ export async function beginExecutionEffect(
   current: ApprovalExecutionSnapshot,
   operationId: string,
   store: JournaledApprovalExecutionPermitStore,
+  options?: ApprovalExecutionFinalizationOptions,
 ): Promise<ApprovalExecutionFinalizationResult> {
   const blocked = (
     reason: NonNullable<ApprovalExecutionFinalizationResult['reason']>,
   ): ApprovalExecutionFinalizationResult => ({ status: 'blocked', retryable: false, reason });
+  const leaseCurrent = captureFinalizationLease(options);
   const entry = captureFinalizationInputs(permit, current);
   if (entry === undefined || !validExecutionOperationId(operationId)) return blocked('invalid_snapshot');
 
   let effect: unknown;
   try {
     effect = await store.readEffect(operationId);
+    leaseCurrent();
   } catch {
     return { status: 'indeterminate', retryable: false, reason: 'status_unavailable' };
   }
   const revisionIntegrity = await effectRevisionIntegrity(effect, operationId, store);
+  leaseCurrent();
   const checkpointIntegrity = await authorityCheckpointIntegrity(operationId, store);
+  leaseCurrent();
   if (revisionIntegrity === 'unavailable' || checkpointIntegrity === 'unavailable') {
     return { status: 'indeterminate', retryable: false, reason: 'status_unavailable' };
   }
@@ -2431,7 +2436,8 @@ export async function beginExecutionEffect(
   if (effect.state === 'burned') return blocked('authorization_burned');
   if (effect.state !== 'authorized' || !effect.claimed) return blocked('journal_missing');
 
-  if (!finalizationInputsUnchanged(entry, permit, current) ||
+  // Only a matched owned authorization may be burned for an expired lease.
+  if (!leaseCurrent() || !finalizationInputsUnchanged(entry, permit, current) ||
       !executionSnapshotValid(effect.permit, entry.current)) {
     try {
       if ((await store.burnEffect(operationId)) !== true) {
@@ -2446,6 +2452,7 @@ export async function beginExecutionEffect(
   let started = false;
   try {
     started = await store.beginEffect(operationId);
+    leaseCurrent();
   } catch {
     return { status: 'indeterminate', retryable: false, reason: 'status_unavailable' };
   }
@@ -2461,11 +2468,14 @@ export async function beginExecutionEffect(
     let latest: unknown;
     try {
       latest = await store.readEffect(operationId);
+      leaseCurrent();
     } catch {
       return { status: 'indeterminate', retryable: false, reason: 'status_unavailable' };
     }
     const latestRevisionIntegrity = await effectRevisionIntegrity(latest, operationId, store);
+    leaseCurrent();
     const latestCheckpointIntegrity = await authorityCheckpointIntegrity(operationId, store);
+    leaseCurrent();
     if (latestRevisionIntegrity === 'unavailable' || latestCheckpointIntegrity === 'unavailable') {
       return { status: 'indeterminate', retryable: false, reason: 'status_unavailable' };
     }
@@ -2485,7 +2495,7 @@ export async function beginExecutionEffect(
     if (latest.state !== 'started') return blocked('journal_inconsistent');
     // Keep the started fence: rolling it back could authorize a duplicate effect.
     // Drift at either observed boundary cannot be repaired within this invocation.
-    if (!unchangedAfterStart || !finalizationInputsUnchanged(entry, permit, current) ||
+    if (!leaseCurrent() || !unchangedAfterStart || !finalizationInputsUnchanged(entry, permit, current) ||
         !executionSnapshotValid(latest.permit, entry.current)) return blocked('invalid_snapshot');
     return { status: 'execute', retryable: false };
   }

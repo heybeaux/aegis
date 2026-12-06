@@ -714,8 +714,8 @@ export function finalizeExecutionPermit(
 }
 
 /**
- * Optional host authority freshness lease for shared finalization and beginExecutionEffect.
- * Supply separately on every attempt. This does not persist a permit TTL or cover other resume APIs.
+ * Optional host authority freshness lease for shared finalization and begin APIs.
+ * Supply separately on every attempt. This does not persist a permit TTL or cover resolution APIs.
  */
 export interface ApprovalExecutionFinalizationOptions {
   /** Inclusive nonnegative safe-integer epoch-millisecond deadline. */
@@ -2384,10 +2384,21 @@ export async function beginExecutionEffect(
   store: JournaledApprovalExecutionPermitStore,
   options?: ApprovalExecutionFinalizationOptions,
 ): Promise<ApprovalExecutionFinalizationResult> {
+  return beginExecutionEffectWithLease(permit, current, operationId, store, captureFinalizationLease(options));
+}
+
+// A single captured lease must span wrapper authority checks and the inner CAS.
+// Recapturing at the nested call would forget clock rollback or observed expiry.
+async function beginExecutionEffectWithLease(
+  permit: ApprovalExecutionPermit,
+  current: ApprovalExecutionSnapshot,
+  operationId: string,
+  store: JournaledApprovalExecutionPermitStore,
+  leaseCurrent: () => boolean,
+): Promise<ApprovalExecutionFinalizationResult> {
   const blocked = (
     reason: NonNullable<ApprovalExecutionFinalizationResult['reason']>,
   ): ApprovalExecutionFinalizationResult => ({ status: 'blocked', retryable: false, reason });
-  const leaseCurrent = captureFinalizationLease(options);
   const entry = captureFinalizationInputs(permit, current);
   if (entry === undefined || !validExecutionOperationId(operationId)) return blocked('invalid_snapshot');
 
@@ -2558,11 +2569,14 @@ export async function beginStrictRosterContinuityExecutionEffect(
   operationId: string,
   store: JournaledApprovalExecutionPermitStore,
   continuity?: StrictRosterContinuityContext,
+  options?: ApprovalExecutionFinalizationOptions,
 ): Promise<ApprovalExecutionFinalizationResult> {
+  const leaseCurrent = captureFinalizationLease(options);
   if (!witnessRosterAnchoredStore(store)) {
     return { status: 'blocked', retryable: false, reason: 'journal_inconsistent' };
   }
   const preIntegrity = await strictRosterIntegrity(operationId, store);
+  leaseCurrent();
   if (preIntegrity === 'unavailable' || preIntegrity === 'inconsistent') {
     // At the pre-effect boundary, any missing strict roster truth is contradictory to granting
     // execute authority. Resolve calls retain the finer unavailable/inconsistent distinction.
@@ -2572,16 +2586,18 @@ export async function beginStrictRosterContinuityExecutionEffect(
     return { status: 'blocked', retryable: false, reason: 'journal_stale' };
   }
 
-  const result = await beginExecutionEffect(permit, current, operationId, store);
+  const result = await beginExecutionEffectWithLease(permit, current, operationId, store, leaseCurrent);
   if (result.status !== 'execute') return result;
 
   const postIntegrity = await strictRosterIntegrity(operationId, store);
+  leaseCurrent();
   if (postIntegrity === 'unavailable' || postIntegrity === 'inconsistent') {
     return { status: 'blocked', retryable: false, reason: 'journal_inconsistent' };
   }
   if (postIntegrity === 'stale') {
     return { status: 'blocked', retryable: false, reason: 'journal_stale' };
   }
+  if (!leaseCurrent()) return { status: 'blocked', retryable: false, reason: 'invalid_snapshot' };
   strictRosterContinuitySelection(continuity)?.add(operationId);
   return result;
 }
@@ -2596,7 +2612,9 @@ export async function beginDurableStrictRosterPolicyExecutionEffect(
   operationId: string,
   store: JournaledApprovalExecutionPermitStore,
   policyStore: DurableStrictRosterPolicyStore,
+  options?: ApprovalExecutionFinalizationOptions,
 ): Promise<ApprovalExecutionFinalizationResult> {
+  const leaseCurrent = captureFinalizationLease(options);
   if (!presentObject(permit) || !presentObject(current)) {
     return { status: 'blocked', retryable: false, reason: 'invalid_snapshot' };
   }
@@ -2608,23 +2626,28 @@ export async function beginDurableStrictRosterPolicyExecutionEffect(
   ) return { status: 'blocked', retryable: false, reason: 'invalid_snapshot' };
 
   const preMarker = await durableStrictRosterPolicyIntegrity(permit, operationId, policyStore);
+  leaseCurrent();
   if (preMarker !== 'current') return durableStrictRosterBeginFailure(preMarker);
   const preRoster = await strictRosterIntegrity(operationId, store);
+  leaseCurrent();
   if (preRoster === 'unavailable' || preRoster === 'inconsistent') {
     return { status: 'blocked', retryable: false, reason: 'journal_inconsistent' };
   }
   if (preRoster === 'stale') return { status: 'blocked', retryable: false, reason: 'journal_stale' };
 
-  const result = await beginExecutionEffect(permit, current, operationId, store);
+  const result = await beginExecutionEffectWithLease(permit, current, operationId, store, leaseCurrent);
   if (result.status !== 'execute') return result;
 
   const postMarker = await durableStrictRosterPolicyIntegrity(permit, operationId, policyStore);
+  leaseCurrent();
   if (postMarker !== 'current') return durableStrictRosterBeginFailure(postMarker);
   const postRoster = await strictRosterIntegrity(operationId, store);
+  leaseCurrent();
   if (postRoster === 'unavailable' || postRoster === 'inconsistent') {
     return { status: 'blocked', retryable: false, reason: 'journal_inconsistent' };
   }
   if (postRoster === 'stale') return { status: 'blocked', retryable: false, reason: 'journal_stale' };
+  if (!leaseCurrent()) return { status: 'blocked', retryable: false, reason: 'invalid_snapshot' };
   return result;
 }
 

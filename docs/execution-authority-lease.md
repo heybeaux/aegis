@@ -24,8 +24,8 @@ No-option calls preserve their previous behavior without sampling a clock.
 This is an opt-in lease on one finalization invocation, **not a persisted permit TTL**.
 The host must supply its authenticated deadline on every attempt, including retries,
 and execute immediately after allow. This API does not derive the deadline from the
-original approval envelope. Local finalization and resume wrappers other than `beginExecutionEffect`
-do not accept this option and are outside this contract. Hosts must not treat an
+original approval envelope. Local finalization and resolution APIs do not accept this option and are outside
+this contract. Hosts must not treat an
 ignored extra argument on those APIs or older package versions as enforcement.
 Host clock trust, durable atomic adapter behavior, cross-host clock skew, mandatory
 host adoption and post-return races remain outside the guarantee.
@@ -65,3 +65,20 @@ Lost CAS acknowledgements remain indeterminate. Foreign ownership, existing term
 states and unavailable evidence retain their existing classifications. No-option
 calls preserve behavior and never sample a clock. Hosts must still enforce adoption,
 clock trust, atomic storage and freshness after return; this is not persistent TTL.
+
+
+SwarmLab exp101 extends the optional lease to both strict-roster begin wrappers:
+
+```ts
+await beginStrictRosterContinuityExecutionEffect(permit, snapshot, operationId, store, continuity, options);
+await beginDurableStrictRosterPolicyExecutionEffect(permit, snapshot, operationId, store, policyStore, options);
+```
+
+One deadline and clock are captured before the outer authority reads and shared
+with generic begin. Observed expiry or clock failure survives later reads, including
+an apparently restored clock. Checks after outer policy/roster validation prevent
+an inner execute result escaping after the lease has expired. Valid outer authority
+plus pre-start expiry burns only an owned grant through the generic begin logic;
+post-start expiry retains the fence. Roster/policy evidence failure keeps its existing
+classification and does not grant execution. Options remain opt-in per invocation;
+legacy calls do not read the clock. This adds no persisted TTL or post-return guarantee.

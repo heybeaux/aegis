@@ -1609,10 +1609,22 @@ export async function resolveExecutionEffect(
   operationId: string,
   store: JournaledApprovalExecutionPermitStore,
 ): Promise<ApprovalExecutionEffectResolutionResult> {
+  return resolveExecutionEffectWithAuthority(permit, current, operationId, store);
+}
+
+// Composed resolvers carry their original authority through preflight I/O.
+// Terminal history remains factual; only an unstarted retry requires current authority.
+async function resolveExecutionEffectWithAuthority(
+  permit: ApprovalExecutionPermit,
+  current: ApprovalExecutionSnapshot,
+  operationId: string,
+  store: JournaledApprovalExecutionPermitStore,
+  entry = captureFinalizationInputs(permit, current),
+  authorityCurrent: () => boolean = () => true,
+): Promise<ApprovalExecutionEffectResolutionResult> {
   const indeterminate = (
     reason: NonNullable<ApprovalExecutionEffectResolutionResult['reason']>,
   ): ApprovalExecutionEffectResolutionResult => ({ status: 'indeterminate', retryable: false, reason });
-  const entry = captureFinalizationInputs(permit, current);
   if (entry === undefined || !validExecutionOperationId(operationId)) {
     return { status: 'not_executed', retryable: false, reason: 'invalid_snapshot' };
   }
@@ -1654,7 +1666,7 @@ export async function resolveExecutionEffect(
   }
   if (effect.state !== 'authorized' || !effect.claimed) return indeterminate('journal_missing');
 
-  if (!finalizationInputsUnchanged(entry, permit, current) ||
+  if (!authorityCurrent() || !finalizationInputsUnchanged(entry, permit, current) ||
       !executionSnapshotValid(effect.permit, entry.current)) {
     try {
       if ((await store.burnEffect(operationId)) !== true) return indeterminate('journal_unavailable');
@@ -1841,26 +1853,28 @@ export async function resolveDurableStrictRosterPolicyExecutionEffect(
   store: JournaledApprovalExecutionPermitStore,
   policyStore: DurableStrictRosterPolicyStore,
 ): Promise<ApprovalExecutionEffectResolutionResult> {
-  if (!presentObject(permit) || !presentObject(current)) {
+  const entry = captureFinalizationInputs(permit, current);
+  if (entry === undefined || !validExecutionOperationId(operationId)) {
     return { status: 'not_executed', retryable: false, reason: 'invalid_snapshot' };
   }
-  if (
-    !/^permit_[a-f0-9]{24}$/.test(permit.id) ||
-    !/^aegis_[a-f0-9]{16}$/.test(permit.approvalId) ||
-    permit.approvalId !== current.approvalId ||
-    !validExecutionOperationId(operationId)
-  ) return { status: 'not_executed', retryable: false, reason: 'invalid_snapshot' };
+  let unchanged = true;
+  const authorityCurrent = (): boolean => {
+    unchanged = finalizationInputsUnchanged(entry, permit, current) && unchanged;
+    return unchanged;
+  };
 
-  const markerIntegrity = await durableStrictRosterPolicyIntegrity(permit, operationId, policyStore);
+  const markerIntegrity = await durableStrictRosterPolicyIntegrity(entry.permit, operationId, policyStore);
+  authorityCurrent();
   if (markerIntegrity !== 'current') return durableStrictRosterResolutionFailure(markerIntegrity);
   const rosterIntegrity = await strictRosterIntegrity(operationId, store);
+  authorityCurrent();
   if (rosterIntegrity === 'unavailable' || rosterIntegrity === 'inconsistent') {
     return { status: 'indeterminate', retryable: false, reason: 'journal_inconsistent' };
   }
   if (rosterIntegrity === 'stale') {
     return { status: 'indeterminate', retryable: false, reason: 'journal_stale' };
   }
-  return resolveExecutionEffect(permit, current, operationId, store);
+  return resolveExecutionEffectWithAuthority(permit, current, operationId, store, entry, authorityCurrent);
 }
 
 function validDurableStrictRosterPolicyRetirement(

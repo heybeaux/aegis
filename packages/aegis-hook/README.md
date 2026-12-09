@@ -172,3 +172,13 @@ verification. Changes hidden entirely within a callback or made after return are
 outside this boundary. SwarmLab exp88 covers both committed and failed outcomes.
 
 Malformed fulfilled prepare responses require [ownership reconciliation](../../docs/prepare-response-reconciliation.md) before claim or burn.
+
+### Compact checkpoint transport ownership
+
+Plural compact retirement resolution snapshots the validated scalar checkpoint
+before awaiting independent authorities. A host may reuse or mutate its returned
+transport object; that cannot replace the proof Aegis compares with authority
+attestations or change the reported terminal outcome. The automatic and explicit
+plural routes share this boundary. Hosts still own authenticated, complete authority
+reads and durable canonical storage. This does not protect against hostile getters,
+post-return freshness changes, or dishonest authority evidence.

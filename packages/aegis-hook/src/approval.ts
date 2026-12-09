@@ -2181,6 +2181,9 @@ async function compactRetirementAuthorityIntegrity(
   if (!validDurableStrictRosterPolicyRetirementCheckpoint(record, operationId, entry)) {
     return { integrity: 'inconsistent' };
   }
+  // The host may reuse its transport object during authority I/O. Preserve the
+  // exact validated scalar proof; later comparison must not follow that alias.
+  const checkpoint = { ...record };
   try {
     authorities = await readAuthorities.call(store, operationId);
   } catch {
@@ -2221,13 +2224,13 @@ async function compactRetirementAuthorityIntegrity(
     ) return { integrity: 'inconsistent' };
     seen.add(candidate.authorityId);
     if (
-      candidate.outcome !== record.outcome ||
-      candidate.receiptDigest !== record.receiptDigest ||
-      candidate.terminalRevision !== record.terminalRevision ||
-      candidate.checkpointDigest !== record.checkpointDigest
+      candidate.outcome !== checkpoint.outcome ||
+      candidate.receiptDigest !== checkpoint.receiptDigest ||
+      candidate.terminalRevision !== checkpoint.terminalRevision ||
+      candidate.checkpointDigest !== checkpoint.checkpointDigest
     ) return { integrity: 'inconsistent' };
   }
-  return { integrity: 'current', record };
+  return { integrity: 'current', record: checkpoint };
 }
 
 /** Resolve compact retirement only after every exposed authenticated authority agrees exactly. */

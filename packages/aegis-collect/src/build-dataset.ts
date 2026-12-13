@@ -49,6 +49,15 @@ function parseJsonlFile<T>(path: string): T[] {
   return rows;
 }
 
+// Missing optional provenance remains compatible with historical collectors.
+// Explicit contradictions must never become training labels.
+function compatibleIdentity(decision: DecisionRow, outcome: OutcomeRow): boolean {
+  return decision.tool === outcome.tool &&
+    (['toolUseId', 'source', 'agentId', 'sessionKey', 'runId'] as const).every(
+      (key) => decision[key] === undefined || outcome[key] === undefined || decision[key] === outcome[key],
+    );
+}
+
 function buildDataset(): void {
   const dir = collectDir();
   const decisionsPath = join(dir, 'decisions.jsonl');
@@ -88,10 +97,13 @@ function buildDataset(): void {
     let outcomeTimestamp: string | undefined;
     let matched: OutcomeRow | undefined;
 
+    let exactEvidencePresent = false;
+
     // 1. Try exact join on toolUseId.
     if (decision.toolUseId) {
       const matches = byToolUseId.get(decision.toolUseId) ?? [];
-      if (matches.length === 1 && matches[0]) {
+      exactEvidencePresent = matches.length > 0;
+      if (matches.length === 1 && matches[0] && compatibleIdentity(decision, matches[0])) {
         const m = matches[0];
         action_failed = m.isError ? 1 : 0;
         joinMethod = 'exact';
@@ -104,12 +116,12 @@ function buildDataset(): void {
       }
     }
 
-    // 2. Fuzzy join fallback (only when exact failed and TRUST_FUZZY_JOIN=1).
-    if (joinMethod === 'none' && trustFuzzy) {
+    // 2. Fuzzy fallback is only for absent exact evidence, never ambiguity or conflict.
+    if (joinMethod === 'none' && !exactEvidencePresent && trustFuzzy) {
       const decTs = new Date(decision.timestamp).getTime();
       const candidates = (byTool.get(decision.tool) ?? []).filter((o) => {
         const diff = Math.abs(new Date(o.timestamp).getTime() - decTs);
-        return diff <= fuzzyWindowMs;
+        return diff <= fuzzyWindowMs && compatibleIdentity(decision, o);
       });
 
       if (candidates.length === 1 && candidates[0]) {

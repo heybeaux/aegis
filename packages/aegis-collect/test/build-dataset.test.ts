@@ -2,7 +2,7 @@
  * Tests for build-dataset: join correctness, unjoinable=null, cold-start.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -27,83 +27,17 @@ function readDataset(path: string): DatasetRow[] {
     .map((l) => JSON.parse(l) as DatasetRow);
 }
 
-/** Inline the build-dataset logic for testing (avoids spawning a subprocess). */
+/** Exercise the real CLI source, including its serialization and provenance rules. */
 async function runBuildDataset(dir: string, trustFuzzy = false, fuzzyWindowMs = 5000): Promise<void> {
-  // We test the logic by importing it. But since it's a CLI script (not exported),
-  // we replicate the core join logic inline here, matching the implementation exactly.
-  const { existsSync: fExists, readFileSync: fRead, writeFileSync: fWrite } = await import('node:fs');
-
-  const decisionsPath = join(dir, 'decisions.jsonl');
-  const outcomesPath = join(dir, 'outcomes.jsonl');
-  const datasetPath = join(dir, 'dataset-live.jsonl');
-
-  function parseJsonl<T>(p: string): T[] {
-    if (!fExists(p)) return [];
-    const rows: T[] = [];
-    for (const line of fRead(p, 'utf8').split('\n')) {
-      const t = line.trim();
-      if (!t) continue;
-      try { rows.push(JSON.parse(t) as T); } catch { /* skip */ }
-    }
-    return rows;
+  vi.stubEnv('AEGIS_COLLECT_DIR', dir);
+  vi.stubEnv('TRUST_FUZZY_JOIN', trustFuzzy ? '1' : '0');
+  vi.stubEnv('FUZZY_WINDOW_MS', String(fuzzyWindowMs));
+  try {
+    vi.resetModules();
+    await import('../src/build-dataset.js');
+  } finally {
+    vi.unstubAllEnvs();
   }
-
-  const decisions = parseJsonl<DecisionRow>(decisionsPath);
-  const outcomes = parseJsonl<OutcomeRow>(outcomesPath);
-
-  const byToolUseId = new Map<string, OutcomeRow[]>();
-  for (const o of outcomes) {
-    if (o.toolUseId) {
-      const b = byToolUseId.get(o.toolUseId) ?? [];
-      b.push(o);
-      byToolUseId.set(o.toolUseId, b);
-    }
-  }
-  const byTool = new Map<string, OutcomeRow[]>();
-  for (const o of outcomes) {
-    const b = byTool.get(o.tool) ?? [];
-    b.push(o);
-    byTool.set(o.tool, b);
-  }
-
-  const rows: DatasetRow[] = [];
-  for (const d of decisions) {
-    let action_failed: 0 | 1 | null = null;
-    let joinMethod: DatasetRow['joinMethod'] = 'none';
-    let outcomeTimestamp: string | undefined;
-
-    if (d.toolUseId) {
-      const matches = byToolUseId.get(d.toolUseId) ?? [];
-      if (matches.length === 1 && matches[0]) {
-        action_failed = matches[0].isError ? 1 : 0;
-        joinMethod = 'exact';
-        outcomeTimestamp = matches[0].timestamp;
-      }
-    }
-
-    if (joinMethod === 'none' && trustFuzzy) {
-      const decTs = new Date(d.timestamp).getTime();
-      const candidates = (byTool.get(d.tool) ?? []).filter(
-        (o) => Math.abs(new Date(o.timestamp).getTime() - decTs) <= fuzzyWindowMs
-      );
-      if (candidates.length === 1 && candidates[0]) {
-        action_failed = candidates[0].isError ? 1 : 0;
-        joinMethod = 'fuzzy';
-        outcomeTimestamp = candidates[0].timestamp;
-      }
-    }
-
-    rows.push({
-      decisionId: d.decisionId,
-      ...(outcomeTimestamp !== undefined ? { outcomeTimestamp } : {}),
-      decision: d,
-      action_failed,
-      joinMethod,
-    });
-  }
-
-  const content = rows.map((r) => JSON.stringify(r)).join('\n');
-  fWrite(datasetPath, content + (content.length > 0 ? '\n' : ''), 'utf8');
 }
 
 const BASE_DECISION: DecisionRow = {
@@ -237,4 +171,33 @@ describe('build-dataset join', () => {
     expect(rows[0]!.decision.ruleIdsHit).toEqual(['bash.curl']);
     expect(rows[0]!.decisionId).toBe(d.decisionId);
   });
+  for (const fuzzy of [false, true]) {
+    for (const key of ['tool', 'source', 'agentId', 'sessionKey', 'runId', 'toolUseId'] as const) {
+      it(`rejects ${key} contradiction with fuzzy=${fuzzy}`, async () => {
+        const d = { ...BASE_DECISION, toolUseId: 'same', source: 'openclaw', agentId: 'agent', sessionKey: 'session', runId: 'run' };
+        const o = { ...d, timestamp: '2026-06-14T10:00:01.000Z', isError: true, model: 'foreign', [key]: key === 'source' ? 'claude-code' : 'different' };
+        writeJsonl(join(tmpDir, 'decisions.jsonl'), [d]);
+        writeJsonl(join(tmpDir, 'outcomes.jsonl'), [o]);
+        await runBuildDataset(tmpDir, fuzzy);
+        expect(readDataset(join(tmpDir, 'dataset-live.jsonl'))[0]).toEqual({ decisionId: d.decisionId, decision: d, action_failed: null, joinMethod: 'none', labelUsable: false, agentId: 'agent' });
+      });
+    }
+  }
+  it('does not resolve exact ambiguity using fuzzy proximity', async () => {
+    const d = { ...BASE_DECISION, toolUseId: 'same' };
+    const o = { tool: d.tool, toolUseId: 'same', isError: false, timestamp: '2026-06-14T10:00:01.000Z' };
+    writeJsonl(join(tmpDir, 'decisions.jsonl'), [d]);
+    writeJsonl(join(tmpDir, 'outcomes.jsonl'), [o, { ...o, timestamp: '2026-06-14T11:00:00.000Z' }]);
+    await runBuildDataset(tmpDir, true);
+    expect(readDataset(join(tmpDir, 'dataset-live.jsonl'))[0]!.joinMethod).toBe('none');
+  });
+  it('does not replace conflicting exact evidence with anonymous fallback', async () => {
+    const d = { ...BASE_DECISION, toolUseId: 'same', sessionKey: 'session' };
+    const o = { tool: d.tool, isError: false, timestamp: '2026-06-14T10:00:01.000Z' };
+    writeJsonl(join(tmpDir, 'decisions.jsonl'), [d]);
+    writeJsonl(join(tmpDir, 'outcomes.jsonl'), [{ ...o, toolUseId: 'same', sessionKey: 'different' }, o]);
+    await runBuildDataset(tmpDir, true);
+    expect(readDataset(join(tmpDir, 'dataset-live.jsonl'))[0]!.joinMethod).toBe('none');
+  });
+
 });

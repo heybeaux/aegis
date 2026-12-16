@@ -317,8 +317,10 @@ export function scoreToolUse(
     results.set(config, scoreConfigToolUse(config, episodes));
   }
 
-  const baseline = results.get('none');
-  const baselineFailed = baseline ? baseline.metrics.failedCalls : 0;
+  // Output selection must not change the counterfactual comparison population.
+  // Keep the implicit baseline private so requested keys and order remain intact.
+  const baseline = results.get('none') ?? scoreConfigToolUse('none', episodes);
+  const baselineFailed = baseline.metrics.failedCalls;
   for (const result of results.values()) {
     result.metrics.failedCallReduction =
       baselineFailed === 0

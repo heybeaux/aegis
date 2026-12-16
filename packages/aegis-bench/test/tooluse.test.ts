@@ -108,3 +108,23 @@ describe('over-time slope', () => {
     expect(last).toBeLessThanOrEqual(first);
   });
 });
+
+
+describe('configuration selection preserves the comparison population', () => {
+  it('keeps complete results equal when the baseline is not requested', () => {
+    const configs = ['none', 'regex', 'regex+decode', 'regex+decode+awm'] as const;
+    const full = scoreToolUse(configs, fixture());
+    for (const selected of [['regex'], ['regex+decode'], ['regex+decode+awm'],
+      ['regex+decode+awm', 'regex', 'regex+decode']] as const) {
+      const result = scoreToolUse(selected, fixture());
+      expect([...result.keys()]).toEqual([...selected]);
+      for (const [config, value] of result) expect(value).toEqual(full.get(config));
+    }
+  });
+  it('keeps zero-denominator and empty selections well-defined', () => {
+    for (const episodes of [[], [{id: 0, calls: [call('Read', 'ok', null, 0)]}]]) {
+      expect(scoreToolUse(['regex'], episodes).get('regex')!.metrics.failedCallReduction).toBe(0);
+      expect(scoreToolUse([], episodes).size).toBe(0);
+    }
+  });
+});

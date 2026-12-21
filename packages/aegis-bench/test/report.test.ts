@@ -37,3 +37,26 @@ describe('report honesty header', () => {
     expect(parsed.honesty.predictorLabel).toBe('predictor: SYNTHETIC-STUB');
   });
 });
+
+
+describe('over-time checkpoint identity', () => {
+  it('labels checkpoints with scored episode indices', () => {
+    const result = runBenchmark({ seed: 42, episodes: 8 });
+    for (const t of result.toolUse) {
+      for (const point of t.overTime) point.episodeIndex = 100 + 7 * point.episodeIndex;
+    }
+    const section = toMarkdown(result).split('### Lift over episodes seen')[1]!;
+    expect(section).toContain('| config | ep 100 | ep 114 | ep 128 | ep 135 | ep 149 |');
+    expect(section).not.toContain('| ep 0 |');
+  });
+
+  it('does not fabricate a checkpoint for empty series', () => {
+    const result = runBenchmark({ seed: 42, episodes: 1 });
+    for (const t of result.toolUse) t.overTime = [];
+    const section = toMarkdown(result).split('### Lift over episodes seen')[1]!;
+    expect(section).toContain('No episode observations.');
+    expect(section).not.toMatch(/ep \d+/);
+    result.toolUse = [];
+    expect(toMarkdown(result)).toContain('No episode observations.');
+  });
+});

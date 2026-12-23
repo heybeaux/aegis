@@ -23,7 +23,11 @@ import { AWM_LABEL } from './engines/awm-stub.js';
 const LATENCY_SENTINEL = 0;
 
 function pct(x: number): string {
-  return `${(x * 100).toFixed(1)}%`;
+  const percent = x * 100;
+  const rounded = percent.toFixed(1);
+  // Preserve rare events and small negative lift instead of presenting them as zero.
+  if (x !== 0 && Number(rounded) === 0) return `${percent.toExponential(2)}%`;
+  return `${rounded}%`;
 }
 
 function num(x: number, digits = 2): string {

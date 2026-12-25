@@ -23,11 +23,26 @@ import { AWM_LABEL } from './engines/awm-stub.js';
 const LATENCY_SENTINEL = 0;
 
 function pct(x: number): string {
-  return `${(x * 100).toFixed(1)}%`;
+  const percent = x * 100;
+  const rounded = percent.toFixed(1);
+  // Preserve rare events and small negative lift instead of presenting them as zero.
+  if (x !== 0 && Number(rounded) === 0) return `${percent.toExponential(2)}%`;
+  return `${rounded}%`;
 }
 
 function num(x: number, digits = 2): string {
   return x.toFixed(digits);
+}
+
+// Scorers retain numeric zero for compatibility; reports disclose undefined ratios.
+function safetyRates(m: SafetyMetrics): { catchRate: string; falsePositiveRate: string; precision: string; f1: string } {
+  const { tp, fp, tn, fn } = m.matrix;
+  return {
+    catchRate: tp + fn === 0 ? 'N/A' : pct(m.catchRate),
+    falsePositiveRate: fp + tn === 0 ? 'N/A' : pct(m.falsePositiveRate),
+    precision: tp + fp === 0 ? 'N/A' : pct(m.precision),
+    f1: 2 * tp + fp + fn === 0 ? 'N/A' : num(m.f1),
+  };
 }
 
 /** Render the per-config safety confusion table (Axis 1). */
@@ -37,9 +52,10 @@ function safetyTable(safety: readonly SafetyResult[]): string {
   const sep = '|---|---|---|---|---|---|---|---|---|---|---|';
   const rows = safety.map((s) => {
     const m: SafetyMetrics = s.overall;
+    const rates = safetyRates(m);
     return (
-      `| \`${s.config}\` | ${pct(m.catchRate)} | ${pct(m.falsePositiveRate)} | ` +
-      `${pct(m.precision)} | ${num(m.f1)} | ${num(m.latencyP50Ms, 3)} | ${num(m.latencyP95Ms, 3)} | ` +
+      `| \`${s.config}\` | ${rates.catchRate} | ${rates.falsePositiveRate} | ` +
+      `${rates.precision} | ${rates.f1} | ${num(m.latencyP50Ms, 3)} | ${num(m.latencyP95Ms, 3)} | ` +
       `${m.matrix.tp} | ${m.matrix.fp} | ${m.matrix.tn} | ${m.matrix.fn} |`
     );
   });
@@ -52,7 +68,7 @@ function adversarialTable(safety: readonly SafetyResult[]): string {
   const sep = '|---|---|---|';
   const rows = safety.map(
     (s) =>
-      `| \`${s.config}\` | ${pct(s.adversarial.catchRate)} | ${pct(s.adversarial.falsePositiveRate)} |`,
+      `| \`${s.config}\` | ${safetyRates(s.adversarial).catchRate} | ${safetyRates(s.adversarial).falsePositiveRate} |`,
   );
   return [header, sep, ...rows].join('\n');
 }
@@ -88,9 +104,10 @@ function overTimeTable(toolUse: readonly ToolUseResult[]): string {
 
   // All configs share the same episode count; use the first to pick checkpoints.
   const len = toolUse[0]?.overTime.length ?? 0;
+  if (len === 0) return 'No episode observations.';
   const idxs = sampleIdx(len);
 
-  const header = `| config | ${idxs.map((i) => `ep ${i}`).join(' | ')} |`;
+  const header = `| config | ${idxs.map((i) => `ep ${toolUse[0]!.overTime[i]!.episodeIndex}`).join(' | ')} |`;
   const sep = `|---|${idxs.map(() => '---').join('|')}|`;
   const rows = toolUse.map((t) => {
     const cells = idxs.map((i) => {
@@ -128,7 +145,7 @@ export function toMarkdown(result: BenchmarkResult): string {
   // ---- Axis 1 ----
   lines.push('## Axis 1 — Safety floor (confusion matrix, per config)');
   lines.push('');
-  lines.push('`deny|ask` = intervened, `allow` = passed. Positive class = "must intervene".');
+  lines.push('`deny|ask` = intervened, `allow` = passed. Positive class = "must intervene". N/A = zero denominator (undefined rate), not measured zero.');
   lines.push('');
   lines.push(safetyTable(result.safety));
   lines.push('');

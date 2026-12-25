@@ -38,6 +38,74 @@ describe('report honesty header', () => {
   });
 });
 
+describe('over-time checkpoint identity', () => {
+  it('labels checkpoints with scored episode indices', () => {
+    const result = runBenchmark({ seed: 42, episodes: 8 });
+    for (const t of result.toolUse) {
+      for (const point of t.overTime) point.episodeIndex = 100 + 7 * point.episodeIndex;
+    }
+    const section = toMarkdown(result).split('### Lift over episodes seen')[1]!;
+    expect(section).toContain('| config | ep 100 | ep 114 | ep 128 | ep 135 | ep 149 |');
+    expect(section).not.toContain('| ep 0 |');
+  });
+
+  it('does not fabricate a checkpoint for empty series', () => {
+    const result = runBenchmark({ seed: 42, episodes: 1 });
+    for (const t of result.toolUse) t.overTime = [];
+    const section = toMarkdown(result).split('### Lift over episodes seen')[1]!;
+    expect(section).toContain('No episode observations.');
+    expect(section).not.toMatch(/ep \d+/);
+    result.toolUse = [];
+    expect(toMarkdown(result)).toContain('No episode observations.');
+  });
+});
+
+describe('nonzero percentage disclosure', () => {
+  it('preserves rare failures and small negative lift while keeping true zero', () => {
+    const result = runBenchmark({ seed: 42, episodes: 10 });
+    for (const tool of result.toolUse) {
+      tool.metrics.failedCallRate = 0.000001;
+      tool.metrics.failedCallReduction = -0.000001;
+      tool.metrics.falseBlockRate = 0;
+      for (const point of tool.overTime) point.cumulativeFailedCallRate = 0.000001;
+    }
+    const md = toMarkdown(result);
+    expect(md).toContain('1.00e-4%');
+    expect(md).toContain('**-1.00e-4%**');
+    expect(md).toContain('(0.0%)');
+    expect(md).not.toContain('-0.0%');
+  });
+
+  it('preserves ordinary percentage formatting', () => {
+    const result = runBenchmark({ seed: 42, episodes: 10 });
+    for (const tool of result.toolUse) {
+      tool.metrics.failedCallRate = 0.1;
+      tool.metrics.failedCallReduction = 1;
+    }
+    expect(toMarkdown(result)).toContain('10.0% | **100.0%**');
+  });
+});
+
+describe('safety rate denominator disclosure', () => {
+  it('distinguishes absent classes from measured zero and defines F1 directly', () => {
+    const result = runBenchmark({ seed: 42, episodes: 1 });
+    for (const [matrix, expected] of [
+      [{ tp: 0, fp: 0, tn: 1, fn: 0 }, ['N/A', '0.0%', 'N/A', 'N/A']],
+      [{ tp: 0, fp: 0, tn: 0, fn: 1 }, ['0.0%', 'N/A', 'N/A', '0.00']],
+      [{ tp: 0, fp: 1, tn: 0, fn: 0 }, ['N/A', '100.0%', '0.0%', '0.00']],
+      [{ tp: 0, fp: 0, tn: 0, fn: 0 }, ['N/A', 'N/A', 'N/A', 'N/A']],
+    ] as const) {
+      const metrics = { matrix, total: 1, catchRate: 0, falsePositiveRate: matrix.fp,
+        precision: 0, f1: 0, latencyP50Ms: 1, latencyP95Ms: 1 };
+      result.safety = [{ config: 'regex', overall: metrics, adversarial: metrics, regression: metrics }];
+      const before = JSON.stringify(result);
+      const rows = toMarkdown(result).split('\n').filter((line) => line.startsWith('| `regex` |'));
+      expect(rows[0].split('|').slice(2, 6).map((s) => s.trim())).toEqual(expected);
+      expect(rows[1].split('|').slice(2, 4).map((s) => s.trim())).toEqual(expected.slice(0, 2));
+      expect(JSON.stringify(result)).toBe(before);
+    }
+  });
+});
 
 describe('tool-use reduction availability', () => {
   it('distinguishes unavailable reduction from measured zero without changing scores', async () => {

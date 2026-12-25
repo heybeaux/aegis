@@ -58,16 +58,28 @@ function admittedTargetStrings(call: ToolCall, target: MatchTarget): { strings: 
   return { strings: prefix, incomplete: values.length > count };
 }
 
+// Bound caller-controlled string size before any literal scan. String.prototype.includes
+// is synchronous and uninterruptible, so its cost (rules x code units) is admitted by
+// size rather than by a wall-clock deadline. A string above the bound is skipped whole:
+// it is never truncated, sliced, or partially scanned into a fabricated match or miss.
+// Fixed conservative constant (SwarmLab Spec 99 / exp93); not tuned to any host's speed.
+// Per-string bound only: it does not bound rule count or the 1024-string target width.
+const MAX_SUBSTRING_INPUT_UNITS = 1_048_576;
+
+/** Substring rule could not be decided: no admitted string matched and one was skipped. */
+const SUBSTRING_SKIPPED = Symbol('substring-skipped');
+
 /**
  * Match outcome for one (variant, rule). Regex results come from one bounded batch in
  * the same order the sequential matcher would test them: first unknown => null, first
- * match => true. Substring matching is unchanged and never enters the VM.
+ * match => true. Substring matching never enters the VM; every admitted string is
+ * scanned whole, and a proven match on one wins over a skipped oversize sibling.
  */
 function matchesRule(
   compiled: CompiledRule,
   strings: string[] | null,
   regexResults: RegexJobResult[] | undefined,
-): boolean | null {
+): boolean | null | typeof SUBSTRING_SKIPPED {
   if (strings === null) return false;
   const { rule, regex } = compiled;
   if (rule.match.kind === 'regex' && regex) {
@@ -78,7 +90,12 @@ function matchesRule(
     return false;
   }
   if (rule.match.kind === 'substring') {
-    for (const s of strings) if (s.includes(rule.match.pattern)) return true;
+    let skipped = false;
+    for (const s of strings) {
+      if (s.length > MAX_SUBSTRING_INPUT_UNITS) { skipped = true; continue; }
+      if (s.includes(rule.match.pattern)) return true;
+    }
+    if (skipped) return SUBSTRING_SKIPPED;
   }
   return false;
 }
@@ -664,6 +681,10 @@ export function evaluate(
   const matchBudget = regexMatchBudgetMs(opts.regexMatchBudgetMs);
   const totalBudget = regexTotalBudgetMs(opts.regexTotalBudgetMs);
   const unresolvedRules = new Set<CompiledRule>();
+  // Substring rules skipped on an oversize string, and rules proven to match somewhere.
+  // A rule is only unknown if it was skipped and never matched on any string or variant.
+  const substringSkippedRules = new Set<CompiledRule>();
+  const matchedRules = new Set<CompiledRule>();
 
   // Build the set of ToolCall variants to test. When preprocessing is on,
   // decoded variants of the command are synthesized and evaluated in addition
@@ -749,7 +770,12 @@ export function evaluate(
         unresolvedRules.add(compiled);
         continue;
       }
+      if (matched === SUBSTRING_SKIPPED) {
+        substringSkippedRules.add(compiled);
+        continue;
+      }
       if (!matched) continue;
+      matchedRules.add(compiled);
       const { rule } = compiled;
       // Avoid duplicate hit entries when the same rule fires on multiple variants.
       if (!hits.some((h) => h.id === rule.id)) {
@@ -779,7 +805,11 @@ export function evaluate(
   // buffered command in an interactive process. Review independently of rules,
   // predictor optimism, or caller-supplied metadata. Never fabricate a rule hit.
   const processInputRequiresReview = call.tool === 'ProcessInput';
-  const policyAction = strictest(severityFloor, unresolvedRules.size > 0 || preprocessingIncomplete || targetAdmissionIncomplete || processInputRequiresReview ? 'ask' : 'allow');
+  // An oversize string that a substring rule could not inspect is unknown, not clean:
+  // the same independent ask floor, which no severity table or predictor can waive.
+  const substringUnknownRules = [...substringSkippedRules].filter(c => !matchedRules.has(c));
+  const substringAdmissionIncomplete = substringUnknownRules.length > 0;
+  const policyAction = strictest(severityFloor, unresolvedRules.size > 0 || preprocessingIncomplete || targetAdmissionIncomplete || substringAdmissionIncomplete || processInputRequiresReview ? 'ask' : 'allow');
   const action = strictest(policyAction, predAction);
 
   let decidedBy: Evaluation['decidedBy'];
@@ -810,6 +840,11 @@ export function evaluate(
 
   if (targetAdmissionIncomplete) {
     const diagnostic = `target input admission budget exceeded (${MAX_TARGET_STRINGS} strings per target); coverage incomplete`;
+    reason = reason === 'no rule matched' ? diagnostic : `${reason}; ${diagnostic}`;
+  }
+
+  if (substringAdmissionIncomplete) {
+    const diagnostic = `substring input admission budget exceeded (${MAX_SUBSTRING_INPUT_UNITS} code units per string); oversize input not scanned, coverage incomplete; unresolved rules: ${substringUnknownRules.map(c => c.rule.id).join(', ')}`;
     reason = reason === 'no rule matched' ? diagnostic : `${reason}; ${diagnostic}`;
   }
 

@@ -357,3 +357,41 @@ policy size, arbitrary host code, or total process memory. Hosts should split
 large operations or review incomplete coverage rather than interpret `ask` as a
 complete scan. The regression tests exercise inclusive boundaries, content scalar
 ordering, bounded reads, ownership, recovery, and independent denies.
+
+### Substring input admission (SwarmLab exp93)
+
+`String.prototype.includes` is synchronous and cannot be interrupted, so literal
+substring matching is admitted by size, not by a deadline. A substring rule scans
+a target string only when it is at most 1048576 UTF-16 code units. A longer string
+is skipped whole for substring rules: it is never truncated, sliced or partially
+scanned, so no match and no clean result is invented from part of it. The constant
+is fixed and conservative (Spec 99); it is not tuned to any machine or benchmark.
+
+A substring rule that was skipped on an oversize string and did not match any
+admitted string or decoded variant is unknown. Any unknown rule requires at least
+`ask`, independently of the severity mapping and of an optimistic prediction, with
+a substring input admission diagnostic naming the unresolved rules. Genuine matches
+on admitted strings, other rules, and predictor denies remain authoritative, and a
+rule proven on an admitted string is not reported as unresolved. Disabled or
+inapplicable rules, regex rules and empty policies do not consume this admission.
+
+Verdict changes for a string above the bound that an enabled, applicable substring
+rule would have scanned (before -> after):
+
+| Before (unbounded scan) | After | When |
+| --- | --- | --- |
+| allow | ask | nothing matched anywhere (stricter) |
+| allow | ask | the only match was in the oversize string and its severity maps to allow (stricter) |
+| ask | ask | the only match was in the oversize string and its severity maps to ask; the rule hit is replaced by the diagnostic |
+| deny | ask | the only match was in the oversize string and its severity maps to deny (**weaker**: a human is asked instead of an automatic deny) |
+| deny / ask / allow | unchanged | the rule also matches an admitted string, or another rule or the predictor decides |
+
+Oversize input can therefore never produce `allow` where the unbounded evaluator
+produced `deny` or `ask`. The one weakening is deny -> ask for a literal that occurs
+only inside an oversize string; `matches` no longer lists that rule.
+
+This bounds one string per scan. It does not bound rule count, the 1024-string
+target width (1024 admitted strings of 1048576 units each are all scanned), regex
+work (RT-57/RT-58 budgets), preprocessing, general evaluate wall time or memory.
+Hosts should split large content or review the `ask` rather than read it as a
+completed scan.

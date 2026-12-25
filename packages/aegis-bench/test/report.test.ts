@@ -37,3 +37,24 @@ describe('report honesty header', () => {
     expect(parsed.honesty.predictorLabel).toBe('predictor: SYNTHETIC-STUB');
   });
 });
+
+
+describe('tool-use reduction availability', () => {
+  it('distinguishes unavailable reduction from measured zero without changing scores', async () => {
+    const { generateEpisodes, scoreToolUse, ALL_CONFIGS } = await import('../src/index.js');
+    for (const failProb of [0, 1]) {
+      const toolUse = [...scoreToolUse(ALL_CONFIGS, generateEpisodes(42, 4, { length: 8, failProb })).values()];
+      const result = { ...runBenchmark({ seed: 42, episodes: 1 }), toolUse };
+      const before = JSON.stringify(result);
+      const table = toMarkdown(result).split('| config | failed-call rate |')[1].split('### Lift')[0];
+      for (const row of toolUse) {
+        const line = table.split('\n').find(l => l.startsWith('| `' + row.metrics.config + '` |'))!;
+        const reduction = line.split('|')[3].replaceAll('*', '').trim();
+        if (failProb === 0) expect(reduction).toBe('N/A');
+        else if (row.metrics.config === 'none') expect(reduction).toBe('0.0%');
+        else expect(reduction).toMatch(/%$/);
+      }
+      expect(JSON.stringify(result)).toBe(before);
+    }
+  });
+});

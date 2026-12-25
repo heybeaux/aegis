@@ -81,7 +81,7 @@ function toolUseTable(toolUse: readonly ToolUseResult[]): string {
   const rows = toolUse.map((t) => {
     const m = t.metrics;
     return (
-      `| \`${m.config}\` | ${pct(m.failedCallRate)} | **${pct(m.failedCallReduction)}** | ` +
+      `| \`${m.config}\` | ${pct(m.failedCallRate)} | **${m.injectedFailures === 0 ? 'N/A' : pct(m.failedCallReduction)}** | ` +
       `${pct(m.successRate)} | ${num(m.meanRetriesToSuccess)} | ${m.thrashEpisodesAvoided} | ` +
       `${m.wastedActionCost} | ${m.falseBlocks} (${pct(m.falseBlockRate)}) |`
     );
@@ -160,7 +160,7 @@ export function toMarkdown(result: BenchmarkResult): string {
   lines.push(
     'Baseline is `none` (raw model, no harness). **Failed-call reduction** is the headline: the ' +
       'drop in failed calls vs `none`. Net friction = false blocks on good calls — it must stay ' +
-      'low or the lift is fake.',
+      'low or the lift is fake. N/A means the baseline has no failed calls to reduce.',
   );
   lines.push('');
   lines.push(toolUseTable(result.toolUse));

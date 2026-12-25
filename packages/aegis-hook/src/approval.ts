@@ -1631,7 +1631,9 @@ async function resolveExecutionEffectWithAuthority(
 
   let effect: unknown;
   try {
-    effect = await store.readEffect(operationId);
+    // The adapter may reuse its transport object during later revision or witness
+    // reads. Retain read-time history, including nested permit and receipt fields.
+    effect = structuredClone(await store.readEffect(operationId));
   } catch {
     return indeterminate('journal_unavailable');
   }

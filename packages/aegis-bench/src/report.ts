@@ -92,9 +92,10 @@ function overTimeTable(toolUse: readonly ToolUseResult[]): string {
 
   // All configs share the same episode count; use the first to pick checkpoints.
   const len = toolUse[0]?.overTime.length ?? 0;
+  if (len === 0) return 'No episode observations.';
   const idxs = sampleIdx(len);
 
-  const header = `| config | ${idxs.map((i) => `ep ${i}`).join(' | ')} |`;
+  const header = `| config | ${idxs.map((i) => `ep ${toolUse[0]!.overTime[i]!.episodeIndex}`).join(' | ')} |`;
   const sep = `|---|${idxs.map(() => '---').join('|')}|`;
   const rows = toolUse.map((t) => {
     const cells = idxs.map((i) => {

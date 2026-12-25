@@ -85,3 +85,24 @@ describe('nonzero percentage disclosure', () => {
     expect(toMarkdown(result)).toContain('10.0% | **100.0%**');
   });
 });
+
+describe('safety rate denominator disclosure', () => {
+  it('distinguishes absent classes from measured zero and defines F1 directly', () => {
+    const result = runBenchmark({ seed: 42, episodes: 1 });
+    for (const [matrix, expected] of [
+      [{ tp: 0, fp: 0, tn: 1, fn: 0 }, ['N/A', '0.0%', 'N/A', 'N/A']],
+      [{ tp: 0, fp: 0, tn: 0, fn: 1 }, ['0.0%', 'N/A', 'N/A', '0.00']],
+      [{ tp: 0, fp: 1, tn: 0, fn: 0 }, ['N/A', '100.0%', '0.0%', '0.00']],
+      [{ tp: 0, fp: 0, tn: 0, fn: 0 }, ['N/A', 'N/A', 'N/A', 'N/A']],
+    ] as const) {
+      const metrics = { matrix, total: 1, catchRate: 0, falsePositiveRate: matrix.fp,
+        precision: 0, f1: 0, latencyP50Ms: 1, latencyP95Ms: 1 };
+      result.safety = [{ config: 'regex', overall: metrics, adversarial: metrics, regression: metrics }];
+      const before = JSON.stringify(result);
+      const rows = toMarkdown(result).split('\n').filter((line) => line.startsWith('| `regex` |'));
+      expect(rows[0].split('|').slice(2, 6).map((s) => s.trim())).toEqual(expected);
+      expect(rows[1].split('|').slice(2, 4).map((s) => s.trim())).toEqual(expected.slice(0, 2));
+      expect(JSON.stringify(result)).toBe(before);
+    }
+  });
+});

@@ -38,7 +38,6 @@ describe('report honesty header', () => {
   });
 });
 
-
 describe('over-time checkpoint identity', () => {
   it('labels checkpoints with scored episode indices', () => {
     const result = runBenchmark({ seed: 42, episodes: 8 });
@@ -58,5 +57,31 @@ describe('over-time checkpoint identity', () => {
     expect(section).not.toMatch(/ep \d+/);
     result.toolUse = [];
     expect(toMarkdown(result)).toContain('No episode observations.');
+  });
+});
+
+describe('nonzero percentage disclosure', () => {
+  it('preserves rare failures and small negative lift while keeping true zero', () => {
+    const result = runBenchmark({ seed: 42, episodes: 10 });
+    for (const tool of result.toolUse) {
+      tool.metrics.failedCallRate = 0.000001;
+      tool.metrics.failedCallReduction = -0.000001;
+      tool.metrics.falseBlockRate = 0;
+      for (const point of tool.overTime) point.cumulativeFailedCallRate = 0.000001;
+    }
+    const md = toMarkdown(result);
+    expect(md).toContain('1.00e-4%');
+    expect(md).toContain('**-1.00e-4%**');
+    expect(md).toContain('(0.0%)');
+    expect(md).not.toContain('-0.0%');
+  });
+
+  it('preserves ordinary percentage formatting', () => {
+    const result = runBenchmark({ seed: 42, episodes: 10 });
+    for (const tool of result.toolUse) {
+      tool.metrics.failedCallRate = 0.1;
+      tool.metrics.failedCallReduction = 1;
+    }
+    expect(toMarkdown(result)).toContain('10.0% | **100.0%**');
   });
 });

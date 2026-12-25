@@ -23,7 +23,11 @@ import { AWM_LABEL } from './engines/awm-stub.js';
 const LATENCY_SENTINEL = 0;
 
 function pct(x: number): string {
-  return `${(x * 100).toFixed(1)}%`;
+  const percent = x * 100;
+  const rounded = percent.toFixed(1);
+  // Preserve rare events and small negative lift instead of presenting them as zero.
+  if (x !== 0 && Number(rounded) === 0) return `${percent.toExponential(2)}%`;
+  return `${rounded}%`;
 }
 
 function num(x: number, digits = 2): string {
@@ -100,9 +104,10 @@ function overTimeTable(toolUse: readonly ToolUseResult[]): string {
 
   // All configs share the same episode count; use the first to pick checkpoints.
   const len = toolUse[0]?.overTime.length ?? 0;
+  if (len === 0) return 'No episode observations.';
   const idxs = sampleIdx(len);
 
-  const header = `| config | ${idxs.map((i) => `ep ${i}`).join(' | ')} |`;
+  const header = `| config | ${idxs.map((i) => `ep ${toolUse[0]!.overTime[i]!.episodeIndex}`).join(' | ')} |`;
   const sep = `|---|${idxs.map(() => '---').join('|')}|`;
   const rows = toolUse.map((t) => {
     const cells = idxs.map((i) => {

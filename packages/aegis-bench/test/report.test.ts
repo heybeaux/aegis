@@ -126,3 +126,30 @@ describe('tool-use reduction availability', () => {
     }
   });
 });
+
+
+describe('JSON latency provenance', () => {
+  it('discloses omitted measurements while retaining numeric compatibility and input ownership', () => {
+    const result = runBenchmark({ seed: 42, episodes: 1 });
+    for (const latency of [0, 12.5]) {
+      for (const s of result.safety) for (const m of [s.overall, s.regression, s.adversarial]) {
+        m.latencyP50Ms = latency;
+        m.latencyP95Ms = latency;
+      }
+      const before = structuredClone(result);
+      const output = toJSON(result);
+      const parsed = JSON.parse(output);
+      expect(parsed.latencyDisclosure).toEqual({ mode: 'omitted-for-determinism', sentinel: 0,
+        unit: 'ms', fields: ['latencyP50Ms', 'latencyP95Ms', 'latencyMs'] });
+      for (const s of parsed.safety) for (const m of [s.overall, s.regression, s.adversarial]) {
+        expect(m.latencyP50Ms).toBe(0);
+        expect(m.latencyP95Ms).toBe(0);
+      }
+      expect(result).toEqual(before);
+      expect(toJSON(result)).toBe(output);
+      expect(toMarkdown(result)).toContain(latency.toFixed(3));
+    }
+    result.safety = [];
+    expect(JSON.parse(toJSON(result)).latencyDisclosure.mode).toBe('omitted-for-determinism');
+  });
+});

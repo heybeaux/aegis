@@ -126,3 +126,34 @@ describe('tool-use reduction availability', () => {
     }
   });
 });
+
+
+describe('JSON numeric integrity', () => {
+  it('rejects non-finite values before latency projection without mutating input', () => {
+    for (const value of [NaN, Infinity, -Infinity]) {
+      for (const field of ['catchRate', 'latencyP50Ms', 'latencyP95Ms'] as const) {
+        const result = runBenchmark({ seed: 42, episodes: 2 });
+        result.safety[0].overall[field] = value;
+        Object.freeze(result.safety[0].overall);
+        expect(() => toJSON(result)).toThrow(TypeError);
+        expect(() => toJSON(result)).toThrow(`Non-finite benchmark number at $.safety.0.overall.${field}`);
+        expect(Object.is(result.safety[0].overall[field], value)).toBe(true);
+      }
+      const result = runBenchmark({ seed: 42, episodes: 2 });
+      result.toolUse[0].overTime[0].cumulativeFailedCallRate = value;
+      expect(() => toJSON(result)).toThrow(/Non-finite/);
+    }
+  });
+
+  it('preserves finite exports and shared metric objects', () => {
+    const result = runBenchmark({ seed: 42, episodes: 2 });
+    result.safety[0].regression = result.safety[0].overall;
+    result.safety[0].overall.catchRate = 0;
+    result.safety[0].overall.latencyP95Ms = 24;
+    const before = structuredClone(result);
+    const parsed = JSON.parse(toJSON(result));
+    expect(parsed.safety[0].overall.catchRate).toBe(0);
+    expect(parsed.safety[0].overall.latencyP95Ms).toBe(0);
+    expect(result).toEqual(before);
+  });
+});

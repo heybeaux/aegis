@@ -8,7 +8,7 @@
  *
  * Determinism: the only non-deterministic numbers in a run are the wall-clock latency
  * percentiles (Axis 1). `toJSON` rebuilds the result with those latency fields replaced by a
- * stable sentinel (`null`) so `aegis-bench run --seed 42` is byte-reproducible across machines.
+ * stable sentinel (`0`) so `aegis-bench run --seed 42` is byte-reproducible across machines.
  * `toMarkdown` prints the measured latency (rounded) for human eyes but is not the determinism
  * surface. Object key order is fixed by construction (we never iterate Maps into output).
  */
@@ -215,9 +215,18 @@ export function toMarkdown(result: BenchmarkResult): string {
  * construction.
  */
 export function toJSON(result: BenchmarkResult): string {
+  // Validate before projection: an invalid latency must not become a plausible zero.
+  assertFiniteNumbers(result);
   validateSafetyCounts(result);
-  const stable: BenchmarkResult = {
+
+  const stable = {
     ...result,
+    latencyDisclosure: {
+      mode: 'omitted-for-determinism',
+      sentinel: LATENCY_SENTINEL,
+      unit: 'ms',
+      fields: ['latencyP50Ms', 'latencyP95Ms', 'latencyMs'],
+    },
     safety: result.safety.map((s) => ({
       config: s.config,
       overall: stabiliseLatency(s.overall),
@@ -238,7 +247,7 @@ function stabiliseLatency(m: SafetyMetrics): SafetyMetrics {
 }
 
 /**
- * Replacer that also nulls any stray latency keys (defence-in-depth: ScoredCase latencies are
+ * Replacer that also zeroes any stray latency keys (defence-in-depth: ScoredCase latencies are
  * not in the result, but if a future field carries raw ms, this keeps JSON stable).
  */
 function latencyReplacer(key: string, value: unknown): unknown {
@@ -246,4 +255,17 @@ function latencyReplacer(key: string, value: unknown): unknown {
     return LATENCY_SENTINEL;
   }
   return value;
+}
+
+/** Prevent JSON.stringify from silently converting invalid arithmetic into null. */
+function assertFiniteNumbers(value: unknown, path = '$', seen = new WeakSet<object>()): void {
+  if (typeof value === 'number' && !Number.isFinite(value)) {
+    throw new TypeError(`Non-finite benchmark number at ${path}`);
+  }
+  if (value !== null && typeof value === 'object' && !seen.has(value)) {
+    seen.add(value);
+    for (const [key, child] of Object.entries(value)) {
+      assertFiniteNumbers(child, `${path}.${key}`, seen);
+    }
+  }
 }

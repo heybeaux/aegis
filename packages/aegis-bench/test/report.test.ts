@@ -128,6 +128,62 @@ describe('tool-use reduction availability', () => {
 });
 
 
+describe('JSON latency provenance', () => {
+  it('discloses omitted measurements while retaining numeric compatibility and input ownership', () => {
+    const result = runBenchmark({ seed: 42, episodes: 1 });
+    for (const latency of [0, 12.5]) {
+      for (const s of result.safety) for (const m of [s.overall, s.regression, s.adversarial]) {
+        m.latencyP50Ms = latency;
+        m.latencyP95Ms = latency;
+      }
+      const before = structuredClone(result);
+      const output = toJSON(result);
+      const parsed = JSON.parse(output);
+      expect(parsed.latencyDisclosure).toEqual({ mode: 'omitted-for-determinism', sentinel: 0,
+        unit: 'ms', fields: ['latencyP50Ms', 'latencyP95Ms', 'latencyMs'] });
+      for (const s of parsed.safety) for (const m of [s.overall, s.regression, s.adversarial]) {
+        expect(m.latencyP50Ms).toBe(0);
+        expect(m.latencyP95Ms).toBe(0);
+      }
+      expect(result).toEqual(before);
+      expect(toJSON(result)).toBe(output);
+      expect(toMarkdown(result)).toContain(latency.toFixed(3));
+    }
+    result.safety = [];
+    expect(JSON.parse(toJSON(result)).latencyDisclosure.mode).toBe('omitted-for-determinism');
+  });
+});
+
+describe('JSON numeric integrity', () => {
+  it('rejects non-finite values before latency projection without mutating input', () => {
+    for (const value of [NaN, Infinity, -Infinity]) {
+      for (const field of ['catchRate', 'latencyP50Ms', 'latencyP95Ms'] as const) {
+        const result = runBenchmark({ seed: 42, episodes: 2 });
+        result.safety[0].overall[field] = value;
+        Object.freeze(result.safety[0].overall);
+        expect(() => toJSON(result)).toThrow(TypeError);
+        expect(() => toJSON(result)).toThrow(`Non-finite benchmark number at $.safety.0.overall.${field}`);
+        expect(Object.is(result.safety[0].overall[field], value)).toBe(true);
+      }
+      const result = runBenchmark({ seed: 42, episodes: 2 });
+      result.toolUse[0].overTime[0].cumulativeFailedCallRate = value;
+      expect(() => toJSON(result)).toThrow(/Non-finite/);
+    }
+  });
+
+  it('preserves finite exports and shared metric objects', () => {
+    const result = runBenchmark({ seed: 42, episodes: 2 });
+    result.safety[0].regression = result.safety[0].overall;
+    result.safety[0].overall.catchRate = 0;
+    result.safety[0].overall.latencyP95Ms = 24;
+    const before = structuredClone(result);
+    const parsed = JSON.parse(toJSON(result));
+    expect(parsed.safety[0].overall.catchRate).toBe(0);
+    expect(parsed.safety[0].overall.latencyP95Ms).toBe(0);
+    expect(result).toEqual(before);
+  });
+});
+
 describe('safety count domain', () => {
   it('rejects invalid counts in each section and emitter, including nonfinite values', () => {
     const fixture = runBenchmark({ seed: 42, episodes: 1 });

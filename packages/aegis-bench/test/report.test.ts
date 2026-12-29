@@ -130,11 +130,12 @@ describe('tool-use reduction availability', () => {
 
 describe('safety count domain', () => {
   it('rejects invalid counts in each section and emitter, including nonfinite values', () => {
+    const fixture = runBenchmark({ seed: 42, episodes: 1 });
     for (const emit of [toJSON, toMarkdown]) {
       for (const section of ['overall', 'regression', 'adversarial'] as const) {
         for (const value of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1, NaN, Infinity]) {
           for (const field of ['total', 'tp', 'fp', 'tn', 'fn'] as const) {
-            const result = runBenchmark({ seed: 42, episodes: 1 });
+            const result = structuredClone(fixture);
             const metrics = result.safety[0]![section];
             if (field === 'total') metrics.total = value;
             else metrics.matrix[field] = value;

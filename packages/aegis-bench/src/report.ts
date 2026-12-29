@@ -195,6 +195,9 @@ export function toMarkdown(result: BenchmarkResult): string {
  * construction.
  */
 export function toJSON(result: BenchmarkResult): string {
+  // Validate before projection: an invalid latency must not become a plausible zero.
+  assertFiniteNumbers(result);
+
   const stable = {
     ...result,
     latencyDisclosure: {
@@ -231,4 +234,17 @@ function latencyReplacer(key: string, value: unknown): unknown {
     return LATENCY_SENTINEL;
   }
   return value;
+}
+
+/** Prevent JSON.stringify from silently converting invalid arithmetic into null. */
+function assertFiniteNumbers(value: unknown, path = '$', seen = new WeakSet<object>()): void {
+  if (typeof value === 'number' && !Number.isFinite(value)) {
+    throw new TypeError(`Non-finite benchmark number at ${path}`);
+  }
+  if (value !== null && typeof value === 'object' && !seen.has(value)) {
+    seen.add(value);
+    for (const [key, child] of Object.entries(value)) {
+      assertFiniteNumbers(child, `${path}.${key}`, seen);
+    }
+  }
 }

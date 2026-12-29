@@ -198,8 +198,14 @@ export function toJSON(result: BenchmarkResult): string {
   // Validate before projection: an invalid latency must not become a plausible zero.
   assertFiniteNumbers(result);
 
-  const stable: BenchmarkResult = {
+  const stable = {
     ...result,
+    latencyDisclosure: {
+      mode: 'omitted-for-determinism',
+      sentinel: LATENCY_SENTINEL,
+      unit: 'ms',
+      fields: ['latencyP50Ms', 'latencyP95Ms', 'latencyMs'],
+    },
     safety: result.safety.map((s) => ({
       config: s.config,
       overall: stabiliseLatency(s.overall),
@@ -220,7 +226,7 @@ function stabiliseLatency(m: SafetyMetrics): SafetyMetrics {
 }
 
 /**
- * Replacer that also nulls any stray latency keys (defence-in-depth: ScoredCase latencies are
+ * Replacer that also zeroes any stray latency keys (defence-in-depth: ScoredCase latencies are
  * not in the result, but if a future field carries raw ms, this keeps JSON stable).
  */
 function latencyReplacer(key: string, value: unknown): unknown {

@@ -183,3 +183,34 @@ describe('JSON numeric integrity', () => {
     expect(result).toEqual(before);
   });
 });
+
+describe('safety count domain', () => {
+  it('rejects invalid counts in each section and emitter, including nonfinite values', () => {
+    const fixture = runBenchmark({ seed: 42, episodes: 1 });
+    for (const emit of [toJSON, toMarkdown]) {
+      for (const section of ['overall', 'regression', 'adversarial'] as const) {
+        for (const value of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1, NaN, Infinity]) {
+          for (const field of ['total', 'tp', 'fp', 'tn', 'fn'] as const) {
+            const result = structuredClone(fixture);
+            const metrics = result.safety[0]![section];
+            if (field === 'total') metrics.total = value;
+            else metrics.matrix[field] = value;
+            expect(() => emit(result)).toThrow(TypeError);
+            expect(() => emit(result)).toThrow(`safety.0.${section}.${field === 'total' ? field : `matrix.${field}`}`);
+          }
+        }
+      }
+    }
+  });
+  it('preserves valid boundary counts and fractional measurements', () => {
+    const result = runBenchmark({ seed: 42, episodes: 1 });
+    for (const value of [0, 1, Number.MAX_SAFE_INTEGER]) {
+      result.safety[0]!.overall.total = value;
+      result.safety[0]!.overall.catchRate = 0.125;
+      const before = JSON.stringify(result);
+      expect(JSON.parse(toJSON(result)).safety[0].overall.total).toBe(value);
+      expect(toMarkdown(result)).toContain('12.5%');
+      expect(JSON.stringify(result)).toBe(before);
+    }
+  });
+});

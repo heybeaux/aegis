@@ -119,8 +119,28 @@ function overTimeTable(toolUse: readonly ToolUseResult[]): string {
   return [header, sep, ...rows].join('\n');
 }
 
+/** Counts must retain exact unit increments; rates and latency remain fractional. */
+function validateSafetyCounts(result: BenchmarkResult): void {
+  const check = (value: number, path: string): void => {
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw new TypeError(`Invalid safety count at ${path}: expected a nonnegative safe integer`);
+    }
+  };
+  result.safety.forEach((s, index) => {
+    for (const section of ['overall', 'regression', 'adversarial'] as const) {
+      const m = s[section];
+      const path = `safety.${index}.${section}`;
+      check(m.total, `${path}.total`);
+      for (const key of ['tp', 'fp', 'tn', 'fn'] as const) {
+        check(m.matrix[key], `${path}.matrix.${key}`);
+      }
+    }
+  });
+}
+
 /** Human-readable markdown report. Leads with the honesty header (spec §1). */
 export function toMarkdown(result: BenchmarkResult): string {
+  validateSafetyCounts(result);
   const { metadata, honesty } = result;
   const lines: string[] = [];
 
@@ -195,6 +215,7 @@ export function toMarkdown(result: BenchmarkResult): string {
  * construction.
  */
 export function toJSON(result: BenchmarkResult): string {
+  validateSafetyCounts(result);
   const stable: BenchmarkResult = {
     ...result,
     safety: result.safety.map((s) => ({

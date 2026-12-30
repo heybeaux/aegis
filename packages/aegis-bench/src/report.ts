@@ -134,6 +134,11 @@ function validateSafetyCounts(result: BenchmarkResult): void {
       for (const key of ['tp', 'fp', 'tn', 'fn'] as const) {
         check(m.matrix[key], `${path}.matrix.${key}`);
       }
+      // Nonnegative counts cannot cancel, so an unsafe sum cannot equal a valid total.
+      const sum = m.matrix.tp + m.matrix.fp + m.matrix.tn + m.matrix.fn;
+      if (!Number.isSafeInteger(sum) || sum !== m.total) {
+        throw new TypeError(`Inconsistent safety total at ${path}: expected sum of confusion matrix counts`);
+      }
     }
   });
 }

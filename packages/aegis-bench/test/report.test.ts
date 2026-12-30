@@ -95,7 +95,7 @@ describe('safety rate denominator disclosure', () => {
       [{ tp: 0, fp: 1, tn: 0, fn: 0 }, ['N/A', '100.0%', '0.0%', '0.00']],
       [{ tp: 0, fp: 0, tn: 0, fn: 0 }, ['N/A', 'N/A', 'N/A', 'N/A']],
     ] as const) {
-      const metrics = { matrix, total: 1, catchRate: 0, falsePositiveRate: matrix.fp,
+      const metrics = { matrix, total: matrix.tp + matrix.fp + matrix.tn + matrix.fn, catchRate: 0, falsePositiveRate: matrix.fp,
         precision: 0, f1: 0, latencyP50Ms: 1, latencyP95Ms: 1 };
       result.safety = [{ config: 'regex', overall: metrics, adversarial: metrics, regression: metrics }];
       const before = JSON.stringify(result);
@@ -206,11 +206,46 @@ describe('safety count domain', () => {
     const result = runBenchmark({ seed: 42, episodes: 1 });
     for (const value of [0, 1, Number.MAX_SAFE_INTEGER]) {
       result.safety[0]!.overall.total = value;
+      result.safety[0]!.overall.matrix = { tp: value, fp: 0, tn: 0, fn: 0 };
       result.safety[0]!.overall.catchRate = 0.125;
       const before = JSON.stringify(result);
       expect(JSON.parse(toJSON(result)).safety[0].overall.total).toBe(value);
-      expect(toMarkdown(result)).toContain('12.5%');
+      expect(toMarkdown(result)).toContain(value === 0 ? 'N/A' : '12.5%');
       expect(JSON.stringify(result)).toBe(before);
+    }
+  });
+});
+
+
+describe('safety total consistency', () => {
+  const fixture = runBenchmark({ seed: 42, episodes: 1 });
+  it('rejects mismatches and unsafe sums in every section and emitter', () => {
+    for (const emit of [toJSON, toMarkdown]) {
+      for (const section of ['overall', 'regression', 'adversarial'] as const) {
+        for (const matrix of [
+          { tp: 1, fp: 2, tn: 3, fn: 4 },
+          { tp: Number.MAX_SAFE_INTEGER, fp: 1, tn: 0, fn: 0 },
+        ]) {
+          const result = structuredClone(fixture);
+          result.safety[0][section].matrix = matrix;
+          result.safety[0][section].total = 0;
+          const before = structuredClone(result);
+          expect(() => emit(result)).toThrow(TypeError);
+          expect(() => emit(result)).toThrow(`Inconsistent safety total at safety.0.${section}`);
+          expect(result).toEqual(before);
+        }
+      }
+    }
+  });
+  it('accepts consistent empty and maximum-safe populations', () => {
+    for (const total of [0, Number.MAX_SAFE_INTEGER]) {
+      const result = structuredClone(fixture);
+      for (const section of ['overall', 'regression', 'adversarial'] as const) {
+        result.safety[0][section].matrix = { tp: total, fp: 0, tn: 0, fn: 0 };
+        result.safety[0][section].total = total;
+      }
+      expect(JSON.parse(toJSON(result)).safety[0].overall.total).toBe(total);
+      expect(() => toMarkdown(result)).not.toThrow();
     }
   });
 });

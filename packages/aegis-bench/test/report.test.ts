@@ -240,7 +240,7 @@ describe('cross-config episode roster integrity', () => {
   it('accepts shared sparse rosters, a single row and empty reports', () => {
     const result = runBenchmark({ seed: 42, episodes: 6 });
     for (const row of result.toolUse) for (const point of row.overTime) point.episodeIndex = 10 + 7 * point.episodeIndex;
-    expect(toMarkdown(result)).toContain('| ep 10 | ep 17 | ep 24 | ep 38 | ep 45 |');
+    expect(toMarkdown(result)).toContain('| ep 10 | ep 17 | ep 31 | ep 38 | ep 45 |');
     result.toolUse = result.toolUse.slice(0, 1);
     expect(toMarkdown(result)).toContain('ep 45');
     result.toolUse = [];

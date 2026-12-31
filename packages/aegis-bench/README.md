@@ -28,3 +28,11 @@ infinite. Validation precedes latency projection so invalid timing cannot become
 a plausible zero. Finite exports keep their existing schema and latency sentinel.
 This guards report serialization; it does not validate probability ranges or
 claim predictor effectiveness. SwarmLab Spec124 / exp118 supplies before/after evidence.
+
+### Over-time report comparability
+
+`toMarkdown` requires every configuration to have the same ordered episode-index
+roster, including points omitted by checkpoint sampling. It throws `TypeError`
+for unequal rosters rather than attributing a rate to another episode or hiding
+observations. Shared sparse IDs, single rows and shared empty rosters remain valid.
+JSON exports retain their existing independent-series behavior.

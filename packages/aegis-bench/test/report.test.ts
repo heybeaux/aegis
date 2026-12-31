@@ -214,3 +214,36 @@ describe('safety count domain', () => {
     }
   });
 });
+
+
+describe('cross-config episode roster integrity', () => {
+  it('rejects shifted, unsampled, shortened, extended and empty mismatched rosters without mutation', () => {
+    const fixture = runBenchmark({ seed: 42, episodes: 6 });
+    for (const mode of ['shift', 'unsampled', 'short', 'long', 'empty']) {
+      for (const reverse of [false, true]) {
+        const result = structuredClone(fixture);
+        result.toolUse = result.toolUse.slice(0, 2);
+        const points = result.toolUse[1]!.overTime;
+        if (mode === 'shift') points[0]!.episodeIndex += 100;
+        if (mode === 'unsampled') points[3]!.episodeIndex += 100;
+        if (mode === 'short') points.pop();
+        if (mode === 'long') points.push({ ...points[5]!, episodeIndex: 99 });
+        if (mode === 'empty') points.length = 0;
+        if (reverse) result.toolUse.reverse();
+        const before = structuredClone(result);
+        expect(() => toMarkdown(result)).toThrow(TypeError);
+        expect(() => toMarkdown(result)).toThrow(/episode rosters/);
+        expect(result).toEqual(before);
+      }
+    }
+  });
+  it('accepts shared sparse rosters, a single row and empty reports', () => {
+    const result = runBenchmark({ seed: 42, episodes: 6 });
+    for (const row of result.toolUse) for (const point of row.overTime) point.episodeIndex = 10 + 7 * point.episodeIndex;
+    expect(toMarkdown(result)).toContain('| ep 10 | ep 17 | ep 24 | ep 38 | ep 45 |');
+    result.toolUse = result.toolUse.slice(0, 1);
+    expect(toMarkdown(result)).toContain('ep 45');
+    result.toolUse = [];
+    expect(toMarkdown(result)).toContain('No episode observations.');
+  });
+});

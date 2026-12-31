@@ -102,7 +102,15 @@ function overTimeTable(toolUse: readonly ToolUseResult[]): string {
     return [...new Set(checkpoints)].sort((a, b) => a - b);
   };
 
-  // All configs share the same episode count; use the first to pick checkpoints.
+  // Positional comparison is meaningful only for identical episode rosters.
+  const reference = toolUse[0]?.overTime ?? [];
+  for (const result of toolUse) {
+    if (result.overTime.length !== reference.length ||
+        result.overTime.some((point, index) => point.episodeIndex !== reference[index]!.episodeIndex)) {
+      throw new TypeError('Cannot compare differing episode rosters in the over-time report');
+    }
+  }
+  // The validated shared roster determines the sampled checkpoints.
   const len = toolUse[0]?.overTime.length ?? 0;
   if (len === 0) return 'No episode observations.';
   const idxs = sampleIdx(len);

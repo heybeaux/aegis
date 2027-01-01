@@ -214,3 +214,27 @@ describe('safety count domain', () => {
     }
   });
 });
+
+describe('unique checkpoint identities', () => {
+  it('rejects duplicates even outside sampled checkpoints and in later configurations', () => {
+    const fixture = runBenchmark({ seed: 42, episodes: 6 });
+    for (const configIndex of [0, 1]) {
+      const result = structuredClone(fixture);
+      result.toolUse[configIndex].overTime[3].episodeIndex = result.toolUse[configIndex].overTime[4].episodeIndex;
+      const before = structuredClone(result);
+      expect(() => toMarkdown(result)).toThrow(/Duplicate episode/);
+      expect(result).toEqual(before);
+    }
+  });
+  it('accepts unique descending IDs and empty series without mutation', () => {
+    const result = runBenchmark({ seed: 42, episodes: 6 });
+    for (const series of result.toolUse) {
+      series.overTime.forEach((p, i) => { p.episodeIndex = 60 - 10 * i; });
+    }
+    const before = structuredClone(result);
+    expect(toMarkdown(result)).toContain('ep 60');
+    expect(result).toEqual(before);
+    for (const series of result.toolUse) series.overTime = [];
+    expect(toMarkdown(result)).toContain('No episode observations.');
+  });
+});

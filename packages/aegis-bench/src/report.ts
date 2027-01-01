@@ -96,6 +96,17 @@ function toolUseTable(toolUse: readonly ToolUseResult[]): string {
  * readable while still showing the trend.
  */
 function overTimeTable(toolUse: readonly ToolUseResult[]): string {
+  // Each identity must denote one observation, including unsampled checkpoints.
+  for (const series of toolUse) {
+    const seen = new Set<number>();
+    for (const point of series.overTime) {
+      if (seen.has(point.episodeIndex)) {
+        throw new TypeError(`Duplicate episode identity in ${series.metrics.config}: ${point.episodeIndex}`);
+      }
+      seen.add(point.episodeIndex);
+    }
+  }
+
   const sampleIdx = (len: number): number[] => {
     if (len <= 1) return [0];
     const checkpoints = [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(f * (len - 1)));

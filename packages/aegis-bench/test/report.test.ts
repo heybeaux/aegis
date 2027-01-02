@@ -214,3 +214,28 @@ describe('safety count domain', () => {
     }
   });
 });
+
+
+describe('configuration row identity', () => {
+  it('rejects duplicate labels independently in either axis without mutating input', () => {
+    const base = runBenchmark({ seed: 73, episodes: 2 });
+    for (const axis of ['safety', 'toolUse'] as const) {
+      const result = structuredClone(base);
+      if (axis === 'safety') result.safety.push(structuredClone(result.safety[0]!));
+      else result.toolUse[1]!.metrics.config = result.toolUse[0]!.metrics.config;
+      const before = structuredClone(result);
+      expect(() => toMarkdown(result)).toThrow(TypeError);
+      expect(() => toMarkdown(result)).toThrow(`Duplicate config label in ${axis}`);
+      expect(result).toEqual(before);
+      // JSON is a lossless sequence; this validation belongs to human table rendering.
+      expect(() => toJSON(result)).not.toThrow();
+    }
+  });
+  it('permits shared labels across axes, reordered rows, and empty axes', () => {
+    const result = runBenchmark({ seed: 73, episodes: 2 });
+    result.safety.reverse(); result.toolUse.reverse();
+    expect(toMarkdown(result)).toContain('| `regex` |');
+    result.safety = []; result.toolUse = [];
+    expect(toMarkdown(result)).toContain('No episode observations.');
+  });
+});

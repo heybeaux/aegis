@@ -138,8 +138,23 @@ function validateSafetyCounts(result: BenchmarkResult): void {
   });
 }
 
+/** Each table row must identify one configuration unambiguously within its axis. */
+function validateConfigLabels(result: BenchmarkResult): void {
+  for (const [axis, labels] of [
+    ['safety', result.safety.map(row => row.config)],
+    ['toolUse', result.toolUse.map(row => row.metrics.config)],
+  ] as const) {
+    const seen = new Set<string>();
+    for (const label of labels) {
+      if (seen.has(label)) throw new TypeError(`Duplicate config label in ${axis}: ${label}`);
+      seen.add(label);
+    }
+  }
+}
+
 /** Human-readable markdown report. Leads with the honesty header (spec §1). */
 export function toMarkdown(result: BenchmarkResult): string {
+  validateConfigLabels(result);
   validateSafetyCounts(result);
   const { metadata, honesty } = result;
   const lines: string[] = [];
